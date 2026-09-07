@@ -1,0 +1,49 @@
+# Sampling ranges for the synthetic head. Means and PCA modes: cabeza.json
+
+forma:
+  n_sigma: 2.5
+  extra_ml: 310.0
+  extra_ml_sd: 83.0
+  grosor_mu: 1.00
+  grosor_sd: 0.12
+
+paciente:
+  vent_log_mu: 0.00
+  vent_log_sd: 0.55
+  vent_lim: [0.35, 3.20]
+  atrofia_mu: 1.00
+  atrofia_sd: 0.22
+  atrofia_lim: [0.70, 1.90]
+
+surcos:
+  sigma: 4.0
+  banda: 16
+  min_prof: 2.1
+
+leuco:
+  fazekas_mu: 1.9
+  fazekas_sd: 0.9
+
+calcio:
+  focos_mu: 9.0
+  focos_sd: 4.0
+  borde_frac: 0.0023
+  borde_frac_sd: 0.0007
+  borde_prof_max: 8.0
+
+# [dx, dy, dz, rx, ry, rz] in voxels from grid centre; dx>0 = patient right
+nucleos:
+  lista:
+    - [28,  10, 14, 11,  17, 12]     # R lentiform
+    - [-28, 10, 14, 11,  17, 12]     # L lentiform
+    - [13,  -2, 18,  7,  14, 10]     # R thalamus
+    - [-13, -2, 18,  7,  14, 10]     # L thalamus
+    - [20,  22, 10,  6,   9,  9]     # R caudate head
+    - [-20, 22, 10,  6,   9,  9]     # L caudate head
+
+ventriculo:
+  lateral:
+    - [14,  24, 18,  5,  13,  7]     # frontal horn
+    - [18,   2, 22,  6,  16,  8]     # body
+    - [22, -22, 16,  6,  14,  8]     # atrium
+  tercero: [0, 4, 10, 2, 12, 9]

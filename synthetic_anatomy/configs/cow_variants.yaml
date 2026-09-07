@@ -1,0 +1,28 @@
+# CoW variant request weights (normalised) + per-case global jitter and radius limits
+
+frecuencias:
+  CoW completo:               42
+  Pcom derecha ausente:       11
+  Pcom izquierda ausente:     11
+  Pcom bilateral ausente:      8
+  Acom ausente:                5
+  PCA fetal derecha:           8
+  PCA fetal izquierda:         8
+  PCA fetal bilateral:         2
+  A1 hipoplasica derecha:      2
+  A1 hipoplasica izquierda:    2
+  A1 derecha ausente:          1
+  A1 izquierda ausente:        1
+
+jitter:
+  escala_mu: 1.00
+  escala_sd: 0.045
+  escala_anisotropia: 0.02
+  rotacion_grados_sd: 3.0
+  traslacion_vox_sd: 2.5
+
+radio:
+  min_vox: 1.05
+  max_vox: 8.0
+  min_vox_hypo: 2.10
+  segmentos_hypo: [R-A1A2, L-A1A2]

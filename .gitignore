@@ -1,0 +1,36 @@
+# --- model weights (not distributed) ---
+*.pt
+*.pth
+cta_gen/ckpt/
+ncct_gen/ckpt/
+modelos/
+
+# --- data and atlases (not distributed) ---
+lesion2ncct_bundle/
+datos/
+
+# --- generated cases ---
+lote*/
+caso*/
+case*/
+batch*/
+prueba*/
+test*/
+out/
+*.nii
+*.nii.gz
+S.npz
+img.npz
+
+# --- python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+# --- editors / os ---
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
