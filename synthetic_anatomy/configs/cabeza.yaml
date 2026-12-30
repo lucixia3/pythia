@@ -1,49 +1,113 @@
-# Sampling ranges for the synthetic head. Means and PCA modes: cabeza.json
+# Rangos de los que se muestrean los parametros de la cabeza sintetica.
+#
+# Las medias, desviaciones y modos PCA estan en `configs/cabeza.json`, medidos en
+# agregado sobre 209 donantes. Aqui solo estan los mandos: cuanto se permite que
+# se aparte una muestra de esa media, y los efectos de paciente que no salen de un
+# modo PCA (atrofia, ventriculomegalia).
 
 forma:
-  n_sigma: 2.5
+  n_sigma: 2.5            # truncado de los coeficientes de los modos PCA
+  # Volumen extracraneal objetivo (cuero cabelludo + cuello), en ml. Medido sobre
+  # 25 donantes por `metrics.py`: 310 +-83. Sin calibrarlo salia 524 (z=+2.6): el
+  # ajuste de `r_piel` solo pudo medir el 62 % de las direcciones -- el resto toca
+  # el borde del FOV -- y los armonicos extrapolaban una cabeza demasiado gruesa.
+  # Se resuelve por biseccion sobre el espesor del tejido blando.
   extra_ml: 310.0
   extra_ml_sd: 83.0
+  # Multiplicador del grosor de la calota. La media medida son 9.9 voxeles
+  # (5.9 mm), que es lo esperable para una calota.
   grosor_mu: 1.00
   grosor_sd: 0.12
 
+# Efectos de paciente. Son ediciones del mapa, igual que la variante de CoW: el
+# mismo generador cubre toda la combinatoria.
 paciente:
+  # Escala del volumen ventricular sobre la media medida. Lognormal: la cola
+  # larga es la ventriculomegalia, que es como se distribuye de verdad.
   vent_log_mu: 0.00
   vent_log_sd: 0.55
   vent_lim: [0.35, 3.20]
+  # Atrofia: cuanto se ensancha el surco cortical por encima de la fraccion
+  # medida. 1.0 = como la media de los donantes.
   atrofia_mu: 1.00
   atrofia_sd: 0.22
   atrofia_lim: [0.70, 1.90]
 
 surcos:
-  sigma: 4.0
-  banda: 16
-  min_prof: 2.1
+  # Los surcos se tallan como el conjunto de nivel de un campo aleatorio suave:
+  # |f| < eps con f = ruido filtrado. Un conjunto de nivel de un campo escalar es
+  # una SUPERFICIE, asi que salen laminas finas y no manchas redondas.
+  #
+  # sigma y banda estan CALIBRADOS, no elegidos a ojo. Fijan cuanto se pliega el
+  # encefalo, y el plegamiento decide el espesor local de la cinta de gris: con
+  # mas superficie, la misma fraccion de gris (61 %) sale en laminas mas finas.
+  #
+  # Barrido sobre 3 semillas, midiendo el gris con la MISMA formula que
+  # `ajusta_cabeza.py` usa en los donantes -- 2*mediana(EDT dentro de GRIS).
+  # Objetivo 5.41 vox, rango de donante [4.00, 7.48]:
+  #
+  #     sigma 2.0  banda 24  ->  3.04     demasiado plegado, cinta muy fina
+  #     sigma 2.8  banda 20  ->  3.98
+  #     sigma 3.6  banda 17  ->  5.01
+  #     sigma 4.0  banda 16  ->  5.64 +-0.40   <- elegido
+  #     sigma 4.5  banda 15  ->  5.99
+  #     sigma 5.5  banda 13  ->  6.61
+  #
+  # Nota metodologica: el primer barrido lo hice contra el UMBRAL de la biseccion
+  # en vez de contra este estimador, y daba la conclusion contraria (que hacia
+  # falta MAS plegamiento). Comparar dos magnitudes calculadas de forma distinta
+  # ya me costo un diagnostico falso antes en este proyecto.
+  sigma: 4.0              # voxeles; controla el "periodo" del plegamiento
+  banda: 16               # voxeles desde la superficie donde puede haber surco
+  min_prof: 2.1           # no se talla a menos de esto de la superficie
 
+# WMH y calcio los siembra `cta_gen/generate.py`, que no se toca; aqui solo se
+# eligen sus parametros. CALIBRADOS contra lo medido en 25 donantes por
+# `metrics.py`, no puestos a ojo: f_wmh 0.0084 +-0.0049 y f_calcio 0.0023 +-0.0007
+# de la sustancia del encefalo.
+#
+# Los primeros valores que puse -- Fazekas ~N(1.2, 1.0) y ~N(0.5, 0.6) focos de
+# calcio -- daban f_wmh y f_calcio practicamente CERO (z = -1.7 y -3.5).
 leuco:
-  fazekas_mu: 1.9
+  fazekas_mu: 1.9         # grado de Fazekas medio; `sembrar_leuco` usa int(grado)
   fazekas_sd: 0.9
-
 calcio:
-  focos_mu: 9.0
+  focos_mu: 9.0           # numero de focos; cada uno es una bola de radio 1-3
   focos_sd: 4.0
-  borde_frac: 0.0023
+  # Solo con los focos, f_calcio salia 0.0001 frente a 0.0023 en donantes (z=-3.5).
+  # Medida la POSICION del calcio en los donantes: mediana a 2.2-4.6 voxeles del
+  # borde intracraneal y 39-68 % a <=3, con solo el 10 % cerca de la linea media.
+  # O sea no son focos: es el artefacto de umbral de HU de `tejidos.derivar_par`
+  # en la interfaz cerebro/craneo, mas densidad dural y pial.
+  #
+  # Se reproduce porque el criterio es la distribucion que vio el pintor, no la
+  # verdad anatomica (ADR 6.2): si el canal CALCIO nunca se enciende en el borde,
+  # el pintor ve una configuracion que no vio entrenando. Queda dicho que ESTO NO
+  # ES CALCIO REAL.
+  borde_frac: 0.0023      # objetivo, medido sobre 25 donantes (sd 0.0007)
   borde_frac_sd: 0.0007
-  borde_prof_max: 8.0
+  borde_prof_max: 8.0     # voxeles; tope de la biseccion sobre la profundidad
 
-# [dx, dy, dz, rx, ry, rz] in voxels from grid centre; dx>0 = patient right
 nucleos:
+  # Ganglios basales y talamos: elipsoides de sustancia gris profunda. No salen
+  # de los donantes (`derivar_par` los etiqueta GRIS por su HU, sin separarlos),
+  # asi que la posicion es de literatura, en voxeles respecto al centro de la
+  # rejilla (que es el centroide del CoW desplazado 11 mm posterior).
+  # [dx, dy, dz, rx, ry, rz]  con dx>0 = derecha del paciente
   lista:
-    - [28,  10, 14, 11,  17, 12]     # R lentiform
-    - [-28, 10, 14, 11,  17, 12]     # L lentiform
-    - [13,  -2, 18,  7,  14, 10]     # R thalamus
-    - [-13, -2, 18,  7,  14, 10]     # L thalamus
-    - [20,  22, 10,  6,   9,  9]     # R caudate head
-    - [-20, 22, 10,  6,   9,  9]     # L caudate head
+    - [28,  10, 14, 11,  17, 12]     # nucleo lenticular derecho
+    - [-28, 10, 14, 11,  17, 12]     # nucleo lenticular izquierdo
+    - [13,  -2, 18,  7,  14, 10]     # talamo derecho
+    - [-13, -2, 18,  7,  14, 10]     # talamo izquierdo
+    - [20,  22, 10,  6,   9,  9]     # cabeza del caudado derecha
+    - [-20, 22, 10,  6,   9,  9]     # cabeza del caudado izquierda
 
 ventriculo:
+  # Cada asta es un elipsoide; la union de los tres por lado da la forma de
+  # boomerang del ventriculo lateral. Mismo sistema de coordenadas que `nucleos`.
+  # El tamano global se reescala hasta alcanzar el volumen objetivo.
   lateral:
-    - [14,  24, 18,  5,  13,  7]     # frontal horn
-    - [18,   2, 22,  6,  16,  8]     # body
-    - [22, -22, 16,  6,  14,  8]     # atrium
-  tercero: [0, 4, 10, 2, 12, 9]
+    - [14,  24, 18,  5,  13,  7]     # asta frontal
+    - [18,   2, 22,  6,  16,  8]     # cuerpo
+    - [22, -22, 16,  6,  14,  8]     # atrio / asta occipital
+  tercero: [0, 4, 10, 2, 12, 9]      # tercer ventriculo, en la linea media

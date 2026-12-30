@@ -3,10 +3,17 @@
 *.pth
 cta_gen/ckpt/
 ncct_gen/ckpt/
+anatomia_aprendida/ckpt/
 modelos/
 
 # --- data and atlases (not distributed) ---
-lesion2ncct_bundle/
+lesion2ncct_bundle/*
+!lesion2ncct_bundle/run_case.py
+!lesion2ncct_bundle/models_lesion2ncct.py
+!lesion2ncct_bundle/atlas/
+lesion2ncct_bundle/atlas/*
+!lesion2ncct_bundle/atlas/atlas_territories.nii.gz
+!lesion2ncct_bundle/atlas/LEEME.md
 datos/
 
 # --- generated cases ---
@@ -34,3 +41,6 @@ venv/
 .idea/
 Thumbs.db
 desktop.ini
+
+# --- el atlas de territorios si se distribuye (CC BY-SA 4.0, ver su LEEME) ---
+!lesion2ncct_bundle/atlas/atlas_territories.nii.gz

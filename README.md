@@ -1,47 +1,48 @@
 # Pythia
 
-Synthetic stroke case generator. From **(circle-of-Willis variant + occlusion site
-+ clinical phase)** it produces two volumes of the **same patient**: a **CT
-angiography with the occlusion** and a **non-contrast CT with the infarct** in the
-matching territory.
+Synthetic stroke case generator. From a **clinical request** (circle-of-Willis variant,
+occlusion site, occlusion extent and infarct phase) it produces two volumes of the **same
+synthetic patient**: a **CT angiography with the occlusion** and a **non-contrast CT with the
+infarct** in the territory that the occlusion leaves without flow.
 
-Nothing is inherited from a scan. Skull, parenchyma and arterial tree are carved
-from a seed; the two images are painted by two diffusion models from Gaussian
-noise. A case is fully reproducible from `(seed, parameters)`.
+No patient voxel or label map enters a case. The head and brain come from a generative
+anatomy model (VAE + latent diffusion), the arterial tree from a parametric model, and the two
+images are painted from Gaussian noise by two diffusion networks. A case is fully reproducible
+from `(seed, parameters)`.
 
 ```
-python genera.py --out case1 --variante "Acom ausente" --arteria R-M1 --frac 0.6 --fase 3
+python genera.py --out case1 --variante "Acom ausente" --arteria R-ICA-C6-C7 --fase 4
 ```
+
+This is the configuration used in the article (learned anatomy, parametric tree, no distal
+branches, recalibrated NCCT guidance).
 
 ---
 
 ## What this repository contains
 
-**Code only** — 29 files, ~300 KB. No weights, no atlases, no imaging data, no
-generated cases.
+Code, plus the territory atlas. No network weights, no imaging data, no generated cases.
 
-To actually run the generator you need three things that live outside the repo:
+To paint you need four weight files that are not in the repository:
 
-| what | where it goes | required |
-|---|---|---|
-| CTA painter | `cta_gen/ckpt/gen_best.pt` | yes, to paint |
-| NCCT painter | `ncct_gen/ckpt/ncct_best.pt` | yes, to paint |
-| Territory atlas | `lesion2ncct_bundle/atlas/*.nii.gz`, or `PYTHIA_ATLAS` | yes, always |
-| Ventricle model | `modelos/10_anatomia`, or `PYTHIA_MODELOS` | no — falls back to ellipsoids |
+| what | where it goes |
+|---|---|
+| CTA painter | `cta_gen/ckpt/gen_best.pt` |
+| NCCT painter | `ncct_gen/ckpt/ncct_best.pt` |
+| Anatomy VAE | `anatomia_aprendida/ckpt/vae.pt` |
+| Anatomy latent diffusion | `anatomia_aprendida/ckpt/ldm_elegido.pt` |
 
-Without the painters, `--solo_mapa` still assembles the full label map on CPU in
-about a minute. Without the ventricle model the run continues, but the ventricular
-fraction drops from ~0.09 to ~0.02 of the intracranial compartment; `info.json`
-records which path was taken.
+With the two anatomy files only, `--solo_mapa` assembles the full label map (head, tree,
+variant, occlusion, infarct) without painting.
 
-### Environment variables
+**Territory atlas.** `lesion2ncct_bundle/atlas/atlas_territories.nii.gz` is level 2 of the
+arterial territory atlas of Liu et al. (2023, Sci Data 10:74), redistributed under CC BY-SA 4.0
+(see `lesion2ncct_bundle/atlas/LEEME.md`).
 
-| variable | default | what it points at |
-|---|---|---|
-| `PYTHIA_ATLAS` | `<repo>/lesion2ncct_bundle` | territory and lesion-frequency atlases |
-| `PYTHIA_MODELOS` | `<repo>/modelos` | external shape models (`10_anatomia`, `02_parenquima`) |
-| `PYTHIA_CORPUS` | `<repo>/datos` | reference corpus, only for `lib/realismo_ncct.py` |
-| `CONTROL_NCCT_DIR` | `<atlas>/control_ncct` | control NCCT pool, optional |
+**Infarct seed.** In the article the starting point of the infarct inside its territory was
+drawn from a lesion-frequency map derived from institutional data. That map is not distributed:
+without it the code draws the starting point uniformly inside the territory. `info.json`
+records which one was used (`lesion.prior`).
 
 ---
 
@@ -55,22 +56,18 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-Check it, without a GPU, in about a minute:
+Check the anatomy side (about a minute):
 
 ```cmd
-python genera.py --out test --solo_mapa
+python genera.py --out test --solo_mapa --seed 6001
 ```
-
-If it prints `-> test (solo el mapa, ...s)` the anatomy side is in place.
 
 ---
 
 ## Usage
 
-A full case takes about **27 minutes** on an RTX 6000 Ada and peaks at **38 GB of
-VRAM**. Do not run two at once: two painters need 76 GB, and on Windows the driver
-spills CUDA into system RAM instead of failing cleanly — the process starts, runs
-about 68x slower, and can take the machine down.
+A full case takes about **27 minutes** on an RTX 6000 Ada and peaks at **38 GB of VRAM**.
+Do not run two at once.
 
 ```cmd
 python genera.py --out case1                                   # everything random
@@ -78,31 +75,22 @@ python genera.py --out case2 --sano --seed 5                   # healthy, no inf
 python genera.py --out case3 --arteria L-ICA-C6-C7 --fase 4    # marked carotid infarct
 ```
 
-Without `--seed` every call draws its own patient — skull, arterial tree and
-infarct shape. The seed is printed on the first line and written to `info.json`,
-so passing it back reproduces the case exactly.
-
-A batch, in PowerShell:
-
-```powershell
-1..20 | ForEach-Object { python genera.py --out "batch\case$_" --seed $_ }
-```
-
-Roughly 9 hours in series. Resumable by hand: finished cases have an `img.npz`, so
-skip the ones that already exist.
+Without `--seed` every call draws its own patient. The seed is written to `info.json`, so
+passing it back reproduces the case exactly.
 
 ### Options
 
 | option | what it does |
 |---|---|
-| `--variante` | circle-of-Willis variant, 12 of them: `CoW completo`, `Acom ausente`, `PCA fetal derecha`, `A1 hipoplasica izquierda`… The tree is always generated complete, so all 12 are reachable |
-| `--arteria` | where to occlude: `R-M1`, `L-ICA-C6-C7`, `BA`, `R-P1P2`, `L-M2`… 18 sites |
-| `--frac` | occlusion grade, 0 to 1. Drawn from 0.20–0.80 by default |
-| `--fase` | how visible the infarct is: `1` hidden · `2` subtle · `3` evident · `4` marked |
+| `--variante` | circle-of-Willis variant, 12 of them: `CoW completo`, `Acom ausente`, `PCA fetal derecha`, `A1 izquierda ausente`… If not given, it is drawn with the weights of `synthetic_anatomy/configs/cow_variants.yaml` |
+| `--arteria` | occlusion site, 22 of them: `R-M1`, `L-ICA-C6-C7`, `R-ICA-C1-C5`, `BA`, `R-VA`, `R-P1P2`, `L-M2`… Drawn if not given |
+| `--frac` | position of the thrombus along the segment, 0 to 1. Drawn from 0.20–0.80 by default |
+| `--fase` | infarct phase: `1` occult · `2` subtle · `3` evident · `4` marked |
 | `--sano` | no occlusion, no infarct |
 | `--seed` | drawn per call unless given; written to `info.json` |
-| `--pasos` | diffusion steps, 25 by default. 50 measures the same and takes twice as long |
-| `--solo_mapa` | assemble and stop: writes `S.npz` without painting. Seconds, CPU only |
+| `--anatomia` | `aprendida` (default, the article's) or `sintetica` (parametric head) |
+| `--pasos` | diffusion steps, 25 by default |
+| `--solo_mapa` | assemble and stop: writes the label map without painting |
 | `--sin_barra` | no progress bar, plain log lines instead |
 
 ### Output
@@ -110,152 +98,89 @@ skip the ones that already exist.
 | file | what it is |
 |---|---|
 | `cta.nii.gz` | the CT angiography |
-| `ncct.nii.gz` | the non-contrast CT of the same patient, straight from the painter |
+| `ncct.nii.gz` | the non-contrast CT of the same patient |
 | `les.nii.gz` | infarct mask; its value is the phase (1–4) |
 | `ves.nii.gz` | the occluded arterial tree |
 | `ves_int.nii.gz` | the intact tree. Subtracting the previous one gives what the occlusion switched off |
 | `S.npz` | the full semantic map |
-| `info.json` | variant, occlusion, switched-off segments, territories, ml, phase, skull and tree parameters |
+| `info.json` | variant, occlusion, switched-off segments, territories, ml, phase |
 
-Every volume carries its affine, so they overlay in any viewer with no
-registration. They read in **radiological convention**: patient right on the left
-of the screen.
+Volumes carry their affine and read in radiological convention.
 
 ---
 
 ## How it works
 
 ```
-seed ──> arbol.py      polyline arterial tree, spheres swept along each segment
-     ──> cabeza.py     skull + parenchyma, degree-6 spherical harmonics on PCA modes
+seed ──> anatomia_aprendida      head and tissues: VAE + latent diffusion
+     ──> synthetic_anatomy/arbol parametric 36-segment arterial tree
              │
              v
-        ensambla.py    CoW variant -> occlusion -> dead territories -> infarct
+        ensambla.py    CoW variant -> occlusion -> flow graph -> dead territories -> infarct
              │
              v
-          S.npz        semantic label map (41 sem + 4 tis + 4 par + 4 lesion channels)
+          S.npz        semantic label map
              │
              v
-         pinta.py      two frozen SPADE diffusion painters -> CTA + NCCT
+         pinta.py      two SPADE diffusion painters -> CTA + NCCT
 ```
 
-**The variant and the occlusion are not model inputs.** They are edits of the label
-map that goes into SPADE. That is why variant × occlusion combinations absent from
-the training data still work.
+The variant and the occlusion are **edits of the label map**, not model inputs.
 
-**Occluding means removing contrast, not painting a clot.** Where an M2 is occluded
-the generator sees *parenchyma* — which is what a real angiogram shows: the vessel
-stops existing past the occlusion point.
+The circle of Willis is a **flow graph** (`cta_gen/cow_edit.py`). Sources are the two cervical
+ICAs and the two vertebrals; a segment opacifies only if it is still reachable from a source.
+Communicating arteries (Acom, Pcom) carry flow both ways; the rest only antegrade.
 
-The circle of Willis is treated as a **flow graph**. Sources are the two cervical
-ICAs and the two vertebrals; a segment only opacifies if it is still reachable from
-a source. So an occluded ICA infarcts the ACA territory when the Acom is absent,
-and does not when it is patent.
+### Change on 30-12-2026: absent A1 and fetal PCA in the flow graph
+
+`apply_variant` removes the voxels of an absent A1 or of the P1 of a fetal PCA, but the segment
+label (A1A2, P1P2) stays present, and the flow graph kept the ICA→A1A2 and BA→P1P2 edges. An
+occlusion could therefore be compensated through a connection that the variant had removed
+(for example, an ICA occlusion with a fetal PCA rescued from the basilar). `cortes_variante()`
+now removes those edges, so the ACA of an absent A1 fills only through the Acom and a fetal PCA
+only through its Pcom. On the parametric trees 6 of 73 variant × site combinations change
+territory; none of the 46 cases of the article does.
+
+### NCCT guidance by phase
+
+| phase | guidance |
+|---|---|
+| 1 occult | 0.84 |
+| 2 subtle | 1.24 |
+| 3 evident | 2.13 |
+| 4 marked | 2.8 |
+
+Recalibrated so that the median infarct contrast of each phase falls in the centre of its class.
+Override with `--guidance_fases`.
 
 ### Layout
 
 | | |
 |---|---|
 | `genera.py` | the only entry point: seed → complete case |
-| `synthetic_anatomy/arbol.py` | arterial tree: seed → graph + labelled vessel volume |
-| `synthetic_anatomy/cabeza.py` | skull and parenchyma: seed → `sem` / `tis` / `par` |
-| `synthetic_anatomy/ventriculos.py` | ventricle shape model used by `cabeza.py` |
-| `synthetic_anatomy/ensambla.py` | tree + head + variant + occlusion + infarct → full label map |
-| `synthetic_anatomy/pinta.py` | runs the two frozen painters → CTA and NCCT |
-| `cta_gen/common.py` | canonical grid (0.6 mm, 256×256×192), label space, NIfTI I/O |
-| `cta_gen/cow_edit.py` | vessel map editing: variant and occlusion, as a flow graph |
-| `cta_gen/tejidos.py` | splits SOFT into brain / extracranial / CSF and grey / white |
+| `anatomia_aprendida/modelo.py` | anatomy VAE and latent diffusion (training and sampling) |
+| `synthetic_anatomy/cabeza_aprendida.py` | samples a head and its tissues from the anatomy model |
+| `synthetic_anatomy/arbol.py` | parametric arterial tree |
+| `synthetic_anatomy/cabeza.py`, `ventriculos.py` | parametric head (`--anatomia sintetica`) |
+| `synthetic_anatomy/ensambla.py` | head + tree + variant + occlusion + infarct → label map |
+| `synthetic_anatomy/pinta.py` | runs the two painters |
+| `cta_gen/cow_edit.py` | variant and occlusion on the vessel map, as a flow graph |
 | `cta_gen/territorios.py` | switched-off segments → parenchymal territories |
-| `cta_gen/model.py` | CTA diffusion network and sampler |
-| `cta_gen/generate.py` | tissue filling, HU styling, painter loading |
-| `ncct_gen/common_ncct.py` | NCCT label vocabulary; extends the CTA one, which is what makes both images the same patient |
-| `ncct_gen/infarto.py` | occlusion → infarct mask in the patient slab |
-| `ncct_gen/model_ncct.py` | NCCT network: same architecture, 53 label channels |
-| `ncct_gen/generate_ncct.py` | paints the NCCT |
-| `lib/` | mask export, progress bar, optional post-processing, viewing and measurement helpers |
-
-`synthetic_anatomy/configs/` holds aggregate statistics only — means, standard
-deviations and PCA modes. No subject-level content.
-
----
-
-## Calibration
-
-The head is **not calibrated against anatomical truth but against the distribution
-each painter was trained on**, which is the only thing the painter can notice. Grey
-mantle thickness and sulcal threshold are solved by bisection until the measured
-fractions are hit; ventricles are fitted to a volume target and the result is
-recorded in `info.json`.
-
-As a fraction of the intracranial compartment:
-
-| | ventricles | total CSF | grey matter |
-|---|---|---|---|
-| real NCCT reference | 0.088 | 0.206 | — |
-| **synthetic** | **0.115** | 0.143 | 0.610 |
-
-Ventricles reach 99.9 % of the requested target.
-
-**The head comes out truncated at the top, and that is not a bug.** The canonical
-grid is 154×154×115 mm and a whole head does not fit. It is generated complete in
-continuous space and the grid is cropped — which is exactly how the training
-volumes were truncated, so the painter sees the same distribution.
-
-### Clinical phase
-
-The phase controls infarct conspicuity through the NCCT painter's guidance:
-
-| phase | guidance | resulting lesion | percentile in real infarcts |
-|---|---|---|---|
-| 1 hidden | 1.4 | ≈ −1 HU | p90 |
-| 2 subtle | 1.8 | ≈ −2.5 HU | p50 |
-| 3 evident | 2.4 | ≈ −4 HU | p25 |
-| 4 marked | 2.8 | ≈ −5.5 HU | p10 |
-
-Reference: acute infarcts measured against their contralateral mirror — median
-**−2.4 HU**, p25 −3.7, p10 −5.2. An acute stroke on non-contrast CT really is
-faint; that is why CTA and perfusion exist. Guidance above 2.8 produces infarcts
-more marked than 90 % of real ones.
+| `cta_gen/` | label space, tissues, CTA network |
+| `ncct_gen/` | NCCT label space, infarct mask, NCCT network |
+| `lesion2ncct_bundle/` | territory atlas and shape helpers used by `territorios.py` |
+| `lib/` | mask export, progress bar, optional post-processing and viewing helpers |
 
 ---
 
 ## Known limitations
 
-**The brain is cut off at the top.** The slab is 192 slices and there is still
-brain in the last one: the vertex is missing, some 10–15 mm. `ncct.nii.gz` is
-written exactly as the painter produces it. If the correction is wanted — level the
-top 10 slices, drop the last one, pull CSF down to 8 HU — run it afterwards on the
-finished case and it leaves a separate `ncct_post.nii.gz`:
-
-```cmd
-python lib\postproceso.py --caso case1 --escribe
-```
-
-**White matter does not darken inside the infarct.** Grey drops about 5 HU and
-white does not move, when it should drop somewhat. Cortical infarcts read well;
-deep ones read fainter than they should.
-
-**`lib/infarto_real.py` and `lib/realismo_ncct.py` are measurement tools**, not part
-of the generator, and they need a reference corpus that is not distributed here.
-
----
-
-## Performance
-
-| stage | time | resource |
-|---|---|---|
-| assemble the map | ~60 s | CPU |
-| paint the CTA | ~13 min | 38 GB VRAM |
-| paint the NCCT | ~13 min | 38 GB VRAM |
-| export masks | ~15 s | CPU |
-
-25 diffusion steps were measured against 50 on the same case: +290 vs +295 HU of
-vessel contrast, +4.4 vs +4.4 of grey–white. Indistinguishable, half the time.
-Below 15 steps grey–white differentiation starts to fall.
+The brain is cut at the top of the 192-slice grid (10–15 mm of vertex missing). In the NCCT the
+skull base, where bone and air meet, comes out mottled. See the article for the full evaluation.
 
 ---
 
 ## Note
 
-Everything this repository produces is synthetic. The outputs are not real patient
-images and must not be used for clinical decisions.
+Everything this repository produces is synthetic. The outputs are not real patient images and
+must not be used for clinical decisions.
