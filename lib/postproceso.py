@@ -1,4 +1,3 @@
-"""Optional NCCT post-corrections; writes ncct_post.nii.gz."""
 import argparse
 import sys
 from pathlib import Path

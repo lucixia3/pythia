@@ -1,4 +1,3 @@
-"""Slice helpers in radiological convention."""
 import numpy as np
 
 

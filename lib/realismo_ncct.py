@@ -1,4 +1,3 @@
-"""Measurement tool: compares generated NCCT statistics against a corpus."""
 import argparse
 import glob
 import os

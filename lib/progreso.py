@@ -1,34 +1,3 @@
-r"""Barra de progreso para la linea de comandos. Fase 5f.
-
-    from progreso import Barra
-
-    b = Barra([("cta", "pintando la CTA", 0.5, None),
-               ("ncct", "pintando el NCCT", 0.5, None)])
-    b.etapa("cta", total=25)
-    b.paso(3, 25)
-    b.cierra()
-
-    [######################--------]  71%  pintando el NCCT  18/25   19m04s  faltan ~7m
-
-Un caso tarda media hora y los pintores solo avisan cada 10 pasos de difusion
-(`progress` en `model.py`, que es read-only y no se toca). Entre dos avisos la
-barra NO se queda parada: interpola con lo que costo lo ya hecho y un hilo la
-redibuja cada medio segundo. Si el tramo siguiente tarda mas de lo previsto se
-frena en el borde del paso -- nunca lo adelanta, asi que el porcentaje no baja.
-
-Las etapas que no cuentan pasos (ensamblar, cargar los pintores, exportar) llevan
-una duracion estimada y avanzan con el reloj hasta el 97 %; el 3 % que falta lo
-cierra la etapa siguiente.
-
-Todo lo que se quiera escribir mientras la barra esta viva tiene que pasar por
-`log()`, que limpia la linea antes; un `print` suelto la parte por la mitad. Para
-un tramo que imprime por su cuenta -- cargar un checkpoint, por ejemplo -- esta
-`pausada()`.
-
-Si la salida no es una terminal (redirigida a un fichero, o dentro de otro
-proceso) no hay `\r` que valga: entonces escribe una linea suelta cada vez que el
-porcentaje sube 5 puntos, que en un log se lee igual de bien.
-"""
 from __future__ import annotations
 
 import contextlib
@@ -48,12 +17,6 @@ def _hms(s):
 
 
 def _glifos(stream):
-    """Bloques Unicode si la consola los admite; si no, ASCII.
-
-    La consola de Windows con codepage 1252 no sabe escribir U+2588 y lanza
-    UnicodeEncodeError en mitad del pintado, que seria una forma absurda de
-    perder media hora de GPU.
-    """
     try:
         "█░".encode(getattr(stream, "encoding", None) or "ascii")
         return "█", "░"
@@ -62,11 +25,6 @@ def _glifos(stream):
 
 
 class Barra:
-    """`etapas`: lista de (clave, titulo, peso, segundos estimados o None).
-
-    Los pesos se normalizan solos, asi que pueden darse como fracciones o como
-    minutos; lo unico que importa es la proporcion entre ellos.
-    """
 
     def __init__(self, etapas, ancho=30, stream=None, activa=True):
         self.stream = stream or sys.stdout
@@ -87,8 +45,8 @@ class Barra:
         self._lock = threading.RLock()
         self._fin = threading.Event()
         self._hilo = None
-        self._largo = 0            # ancho de lo ultimo escrito, para borrarlo
-        self._pct_escrito = -99    # solo para el modo sin terminal
+        self._largo = 0
+        self._pct_escrito = -99
         self.t0 = time.time()
         self.clave = None
         self.total = None
@@ -96,7 +54,6 @@ class Barra:
         self.t_etapa = self.t0
         self.t_ult = None
 
-    # -- uso ---------------------------------------------------------------
     def etapa(self, clave, total=None):
         with self._lock:
             self.clave = clave
@@ -116,7 +73,6 @@ class Barra:
         self._dibuja()
 
     def callback(self):
-        """El `progress(i, n)` que esperan `model.sample` y `model_ncct.sample`."""
         return lambda i, n: self.paso(i, n)
 
     def log(self, texto):
@@ -128,7 +84,6 @@ class Barra:
 
     @contextlib.contextmanager
     def pausada(self):
-        """Para el hilo y deja la linea limpia: para tramos que imprimen solos."""
         self._para()
         with self._lock:
             self._borra()
@@ -148,7 +103,6 @@ class Barra:
                 self.stream.write(f"{texto}\n")
                 self.stream.flush()
 
-    # -- dentro ------------------------------------------------------------
     def _arranca(self):
         if not self.activa or self._hilo is not None:
             return
@@ -173,11 +127,8 @@ class Barra:
         if self.total:
             f = self.hecho / self.total
             if self.t_ult and 0 < self.hecho < self.total:
-                # lo que costo cada paso de los ya hechos -> por donde vamos ahora
                 por_paso = (self.t_ult - self.t_etapa) / self.hecho
                 if por_paso > 0:
-                    # el 97 % es el techo de lo interpolado: el 100 % de una etapa
-                    # lo da el aviso de verdad, no la estimacion
                     f = min((self.hecho + (ahora - self.t_ult) / por_paso)
                             / self.total, 0.97)
             return min(f, 1.0)

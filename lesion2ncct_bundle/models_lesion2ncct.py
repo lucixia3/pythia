@@ -1,14 +1,3 @@
-r"""
-Modelos del modelo inverso (lesion2ncct): (base + máscara + COW) -> NCCT con lesión.
-
-Generador RESIDUAL: parte de la `base` (NCCT con la lesión rellenada por el
-contralateral sano) y aprende el RESIDUO que inserta la lesión. Así el parénquima
-sano se hereda de la base y la red solo modela la lesión (hipodensidad + efecto masa).
-  NCCT_sint = clamp(base + residuo)
-
-Entrada (5 canales): [base, máscara, COW one-hot(3)].  Salida: 1 canal (NCCT [0,1]).
-Discriminador: PatchGAN 3D COW-aware.
-"""
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -24,8 +13,8 @@ class Gen3D(nn.Module):
         self.res_scale = res_scale
         self.unet = UNet(
             spatial_dims=3,
-            in_channels=2 + n_cow,            # base + máscara + COW one-hot
-            out_channels=1,                   # residuo
+            in_channels=2 + n_cow,
+            out_channels=1,
             channels=(32, 64, 128, 256, 320),
             strides=(2, 2, 2, 2),
             num_res_units=2,
@@ -40,12 +29,11 @@ class Gen3D(nn.Module):
 
     def forward(self, base, mask, cow):
         x = self._cond(base, mask, cow)
-        res = torch.tanh(self.unet(x)) * self.res_scale     # residuo acotado
+        res = torch.tanh(self.unet(x)) * self.res_scale
         return torch.clamp(base + res, 0.0, 1.0)
 
 
 class PatchD3D(nn.Module):
-    """PatchGAN 3D COW-aware: ve [ncct, máscara, COW one-hot]."""
     def __init__(self, n_cow=N_COW, ndf=32, n_layers=3):
         super().__init__()
         self.n_cow = n_cow

@@ -1,4 +1,3 @@
-"""Measurement tool: lesion-minus-mirror HU on a reference corpus."""
 import argparse
 import sys
 import zipfile

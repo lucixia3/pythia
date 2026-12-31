@@ -21,7 +21,8 @@ branches, recalibrated NCCT guidance).
 
 ## What this repository contains
 
-Code, plus the territory atlas. No network weights, no imaging data, no generated cases.
+Code (generation, training and evaluation), plus the territory atlas. No network weights, no imaging
+data, no generated cases.
 
 To paint you need four weight files that are not in the repository:
 
@@ -169,9 +170,45 @@ Override with `--guidance_fases`.
 | `cta_gen/` | label space, tissues, CTA network |
 | `ncct_gen/` | NCCT label space, infarct mask, NCCT network |
 | `lesion2ncct_bundle/` | territory atlas and shape helpers used by `territorios.py` |
-| `lib/` | mask export, progress bar, optional post-processing and viewing helpers |
+| `lib/` | mask export, progress bar, post-processing, AISD preparation and viewing helpers |
+| `segmentador_tejidos/` | tissue segmenter used to label the training data |
+| `evaluacion/` | scripts behind the results of the article |
+| `rutas.py` | data and model locations (`PYTHIA_DATOS`, `PYTHIA_MODELOS`) |
 
 ---
+
+## Training
+
+Data and weights are found through two environment variables (`rutas.py`):
+`PYTHIA_DATOS` (public datasets, default `datos/`) and `PYTHIA_MODELOS` (external models, default
+`modelos/`).
+
+| step | script |
+|---|---|
+| tissue segmenter used to label the training maps | `segmentador_tejidos/prep.py`, `train_seg.py`, `prep_cq500.py` |
+| CTA corpus (TopCoW, TopAneu, ISLES'24) | `cta_gen/prep.py`, `cta_gen/train_seg.py`, `cta_gen/pseudolabel.py` |
+| occlusion recipes for augmentation | `cta_gen/oclusiones.py` |
+| CTA painter | `cta_gen/train_gen.py` |
+| NCCT corpus (ISLES'24 pairs) | `ncct_gen/datos.py`, `ncct_gen/qc_datos.py` |
+| NCCT painter (warm start from the CTA painter) | `ncct_gen/train_ncct.py` |
+| anatomy model (VAE + latent diffusion) | `anatomia_aprendida/prep.py`, `modelo.py`, `elige_ckpt.py` |
+
+## Evaluation
+
+`evaluacion/` holds the scripts behind the results of the article. They expect the generated cases in
+`casos_aprendida/` and write to `validacion_v28/`.
+
+| result | scripts |
+|---|---|
+| intensity, anatomy and vessel fidelity | `valida_fidelidad.py`, `valida_lote.py`, `valida_v28b.py`, `anatomia_lote.py`, `densidad_cruda.py`, `validacion_v28/contraste_vaso_unico.py` |
+| FID / KID (Inception, RadImageNet) | `fid_medico.py`, `fid_cerebro.py`, `fid_mismo_n.py`, `validacion_v28/revision_media/reconcilia/` |
+| NCCT guidance by phase | `valida_guidance.py`, `guidance_pareado.py`, `calibra_infarto.py` |
+| memorization (public data only) | `memorizacion_publica.py`, `memorizacion_mapas_lote.py`, `figura_memorizacion.py` |
+| downstream segmentation (nnU-Net) | `nnunet_util.py`, `nnunet_aprendida.py`, `nnunet_subconjuntos.py`, `nnunet_controles.py`, `recalibra_aisd.py`, `utilidad_estadistica.py`, `precision_f1.py`, `compara_controles.py`, `validacion_v28/utilidad_estadistica/`, `validacion_v28/aisd_calibracion_23.py` |
+| consistency of generated images | `segmenta_generados.py`, `analisis_fallos.py` |
+| baselines (SPADE GAN, intensity, MAISI) | `baseline_gan/`, `baseline_gan_cta/`, `baseline_intensidad.py`, `maisi_baseline.py`, `maisi_propias.py` |
+| variant × occlusion combinations | `validacion_v28/combinaciones.py` |
+| territory model against registry infarcts | `ablacion_grafo.py`, `ablacion_grafo_v2.py`, `ablacion_grafo_lsa.py`, `ablacion_grafo_a1.py` (the registry data are not distributed) |
 
 ## Known limitations
 

@@ -1,12 +1,3 @@
-"""API de generacion: variante de CoW + sitio de oclusion -> CTA sintetica.
-
-    python generate.py --variant "Acom ausente" --artery R-ICA-C6-C7 --frac 0.9
-    python generate.py --list                     # variantes y arterias disponibles
-
-Un unico modelo. El pipeline es: se toma un donante, se edita su mapa de vasos
-(variante + oclusion, con la hemodinamica del grafo del CoW en cow_edit) y el
-generador pinta la CTA a partir del mapa editado.
-"""
 import sys
 import json
 import argparse
@@ -33,37 +24,18 @@ def donors():
 
 def load_donor(path):
     d = np.load(path)
-    # `tis` (encefalo / extracraneal / LCR) es IMPRESCINDIBLE al muestrear: son los
-    # canales de tejido que el modelo aprendio. Sin ellos el parenquima y el LCR
-    # colapsan al mismo gris (~24 HU). Ver el porque en `generate`.
-    # `par` (gris / blanca / WMH / calcio) es lo que hace que dos casos no parezcan
-    # el mismo paciente: sin el, dentro del craneo solo hay una clase y el pintor
-    # rellena con su textura media.
     for k in ("tis", "par"):
         if k not in d:
             raise SystemExit(f"{path.name} no tiene '{k}'. Ejecuta: python tejidos.py")
     return d["sem"], d["ves"], d["tis"], d["par"], d["affine"]
 
 
-# Ramas distales que se pueden intercambiar entre donantes sin romper el nucleo del
-# CoW: son terminales (o casi), asi que cambiarlas no desconecta el poligono. Los
-# donantes estan centrados en el CoW (centroide de vasos con dispersion ~3 vox), asi
-# que un segmento de otro donante cae casi en el mismo sitio.
 GRUPOS_QUIMERA = [["R-M2", "R-M3"], ["L-M2", "L-M3"], ["R-A3"], ["L-A3"],
                   ["R-P3P4"], ["L-P3P4"], ["R-P1P2"], ["L-P1P2"],
                   ["R-Pcom"], ["L-Pcom"]]
 
 
 def arbol_quimerico(base_ves, pool, rng, p=0.6):
-    """Recombina ramas distales de VARIOS donantes -> un arbol que no es de ningun
-    paciente. Fase 0 del plan de vasos sinteticos: rompe la trazabilidad y sirve para
-    comprobar que el pintor SPADE traga geometria no-donante.
-
-    Para cada grupo distal, con probabilidad `p`, se sustituyen sus voxeles por los del
-    mismo grupo de otro donante. El nucleo del CoW (BA, ICAs, M1, A1, Acom...) se
-    mantiene del base para no desconectar el poligono. Un cierre morfologico de 1 vox
-    puentea los huequitos de la union (los donantes difieren ~3 vox en el centroide).
-    """
     out = base_ves.copy()
     usados = []
     for grupo in GRUPOS_QUIMERA:
@@ -73,13 +45,11 @@ def arbol_quimerico(base_ves, pool, rng, p=0.6):
         donor = pool[rng.integers(len(pool))]
         if not any((donor == i).any() for i in ids):
             continue
-        for i in ids:                      # fuera los del base
+        for i in ids:
             out[out == i] = 0
-        for i in ids:                      # dentro los del donante
+        for i in ids:
             out[donor == i] = i
         usados.append(grupo[0])
-    # puentea huecos de la union: cierra el binario y etiqueta cada voxel nuevo con
-    # la del vaso mas cercano (evita cortes visibles en la CTA)
     if usados:
         binm = out > 0
         nuevos = ndi.binary_closing(binm, iterations=1) & ~binm
@@ -90,7 +60,6 @@ def arbol_quimerico(base_ves, pool, rng, p=0.6):
 
 
 def pick_donor(variant, artery, rng):
-    """Un donante que tenga los segmentos que la variante y la oclusion tocan."""
     cand = donors()
     rng.shuffle(cand)
     for p in cand:
@@ -104,12 +73,6 @@ def pick_donor(variant, artery, rng):
 
 
 def rebuild_sem(sem, ves):
-    """Mapa semantico nuevo: tejido del donante + vasos editados.
-
-    Todo lo que era vaso/aneurisma y ya no esta pasa a parenquima, que es lo que
-    el generador debe pintar donde el contraste ha desaparecido. La oclusion es
-    justamente eso -- el vaso distal deja de verse -- y NO se marca ningun coagulo.
-    """
     out = sem.copy()
     out[out >= C.VESSEL0] = C.SOFT
     m = ves > 0
@@ -118,11 +81,6 @@ def rebuild_sem(sem, ves):
 
 
 def deform(rng, *mapas, alpha=6.0, sigma=12.0):
-    """Deformacion elastica -> 'otro paciente' con la misma variante.
-
-    Aplica EL MISMO campo a todos los mapas (sem, tis, ...) para que sigan
-    alineados; devolverlos por separado si se pasa mas de uno.
-    """
     shape = mapas[0].shape
     g = [ndi.gaussian_filter(rng.normal(0, 1, shape), sigma) * alpha for _ in range(3)]
     idx = np.indices(shape, dtype=np.float32)
@@ -133,14 +91,6 @@ def deform(rng, *mapas, alpha=6.0, sigma=12.0):
 
 
 def suaviza_parenquima(hu, sem, sigma=0.5):
-    """Quita el moteado fino del parenquima SIN tocar vasos ni hueso.
-
-    La difusion deja un grano de un voxel (|laplaciano| ~2x el del ruido de CT
-    real) mientras que el ruido de alta frecuencia global ya casa. Un gaussiano
-    suave (sigma 0.5) baja ese moteado hasta el nivel real; sigma mayor emborrona
-    y da aspecto plastico. Se protege todo lo brillante (vaso/hueso etiquetado y
-    >230 HU) para no perder nitidez donde importa. sigma=0 lo desactiva.
-    """
     if not sigma:
         return hu
     ves = (sem >= C.VESSEL0) & (sem <= C.VESSEL0 + C.N_VESSEL - 1)
@@ -151,46 +101,17 @@ def suaviza_parenquima(hu, sem, sigma=0.5):
     return out
 
 
-# --- variacion de paciente ----------------------------------------------------
-#
-# Con el mapa de vasos ya resuelto (variante + oclusion), lo que hacia que todos los
-# casos parecieran el MISMO paciente era el parenquima. Medido con la misma mascara
-# y el mismo recorte (-20..120 HU) sobre 6 generados y 5 reales:
-#
-#                          sd     ruido alta frec.   estructura (sigma 6)   gris-blanca
-#     real               14-17         14-18               5.7-9.3           +12 a +16 HU
-#     generado (v1)      18-22         17-22              10.2-13.4          no existia
-#
-# O sea: al generado no le faltaba varianza, le sobraba -- pero de la clase mala.
-# Ruido de mas y manchas de baja frecuencia de mas, y CERO organizacion gris/blanca.
-# De ahi las tres piezas de aqui: aplanar la deriva, poner la anatomia que dicen las
-# etiquetas, y sortear por caso el estilo del escaner y la patologia cronica.
-
 def paciente_aleatorio(rng):
-    """Los botones que distinguen a un paciente de otro, sorteados del `seed`.
-
-    Los grados NO son uniformes: en una serie real la mayoria de los pacientes no
-    tiene leucoaraiosis confluente. Con uniforme salia un 25% de Fazekas 3 y el
-    lote entero parecia una cohorte de demencia vascular.
-    """
-    return {"atrofia": int(rng.choice(4, p=[.25, .30, .25, .20])),   # 0 joven, 3 mayor
-            "leuco": int(rng.choice(4, p=[.40, .30, .20, .10])),     # Fazekas 0-3
-            "calcio": int(rng.choice(4, p=[.35, .30, .20, .15])),    # focos extra
-            "gb": float(rng.normal(14.0, 2.0)),          # contraste gris-blanca (HU)
-            "nivel": float(rng.normal(0.0, 6.0)),        # nivel global del parenquima
-            "ruido": float(rng.uniform(0.3, 0.8)),       # sigma del suavizado
-            "corte": float(rng.uniform(0.0, 0.7))}       # grosor de corte (blur en z)
+    return {"atrofia": int(rng.choice(4, p=[.25, .30, .25, .20])),
+            "leuco": int(rng.choice(4, p=[.40, .30, .20, .10])),
+            "calcio": int(rng.choice(4, p=[.35, .30, .20, .15])),
+            "gb": float(rng.normal(14.0, 2.0)),
+            "nivel": float(rng.normal(0.0, 6.0)),
+            "ruido": float(rng.uniform(0.3, 0.8)),
+            "corte": float(rng.uniform(0.0, 0.7))}
 
 
 def rellena_tejido(sem, tis, par):
-    """Un vaso que se apaga pasa a parenquima: dale tambien tejido y anatomia.
-
-    `tis`/`par` solo etiquetan lo que era SOFT en el donante, asi que tras una
-    oclusion (o una edicion de variante) los voxeles liberados quedan a NONE — el
-    pintor los lee como 'sin informacion' justo donde tiene que pintar parenquima.
-    Se rellenan con la etiqueta del vecino mas cercano, igual que hace
-    `arbol_quimerico` con las uniones.
-    """
     hueco = (sem == C.SOFT) & (tis == T.NONE)
     if not hueco.any():
         return tis, par
@@ -203,17 +124,10 @@ def rellena_tejido(sem, tis, par):
 
 
 def atrofia_cortical(tis, par, k):
-    """Ensancha surcos y cisternas: la diferencia entre un cerebro de 40 y uno de 80.
-
-    Crece SOLO desde el LCR superficial (los surcos que el donante ya tiene), no
-    desde los ventriculos -- de eso se encarga el escalado ventricular de
-    `paciente_ssm`. Usa el canal LCR, que el modelo ya tiene aprendido, asi que se
-    ve incluso sin fine-tune.
-    """
     if k <= 0:
         return tis, par
     enc, lcr = tis == T.ENCEFALO, tis == T.LCR
-    d_ext = ndi.distance_transform_edt(enc | lcr)      # distancia al exterior
+    d_ext = ndi.distance_transform_edt(enc | lcr)
     cortical = lcr & (d_ext < 12)
     if not cortical.any():
         return tis, par
@@ -225,21 +139,14 @@ def atrofia_cortical(tis, par, k):
 
 
 def sembrar_leuco(tis, par, rng, grado):
-    """Leucoaraiosis: halo periventricular de sustancia blanca hipodensa (Fazekas).
-
-    Radios medidos contra el resultado: con 10 voxeles el grado 3 se comia el centro
-    semioval entero (5.8% del volumen, un tercio de la sustancia blanca) y parecia
-    edema, no leucoaraiosis.
-    """
     r = (0, 2, 4, 7)[int(grado)]
     if r == 0:
         return par
     enc, lcr = tis == T.ENCEFALO, tis == T.LCR
-    vent = lcr & (ndi.distance_transform_edt(enc | lcr) > 12)   # LCR profundo
+    vent = lcr & (ndi.distance_transform_edt(enc | lcr) > 12)
     if not vent.any():
         return par
     d = ndi.distance_transform_edt(~vent)
-    # borde irregular: una corona perfecta no existe en ningun paciente
     ruido = ndi.gaussian_filter(rng.normal(0, 1, par.shape).astype(np.float32), 6)
     ruido /= np.abs(ruido).max() + 1e-6
     par = par.copy()
@@ -248,7 +155,6 @@ def sembrar_leuco(tis, par, rng, grado):
 
 
 def sembrar_calcio(tis, par, rng, n):
-    """Focos de calcio extra en plexos y ganglios basales."""
     if n <= 0:
         return par
     enc, lcr = tis == T.ENCEFALO, tis == T.LCR
@@ -272,17 +178,6 @@ def sembrar_calcio(tis, par, rng, n):
 
 
 def modula_parenquima(hu, tis, par, gb, plano=0.7):
-    """Pone la anatomia que dicen las etiquetas encima del HU generado.
-
-    Puente hasta que el fine-tune de 49 canales lo pinte solo. Dos cosas:
-
-    1. **Aplana la deriva de baja frecuencia** (`plano`): el generador deja manchas
-       de sigma ~6 que en el real no estan (estructura 12.3 vs 6.9 HU) y que son lo
-       que hace que el cerebro parezca amasado.
-    2. **Anade el contraste gris-blanca** (`gb` HU, real +12 a +16), la hipodensidad
-       de la WMH y la densidad del calcio, con el borde suavizado para que no se vea
-       pegado.
-    """
     enc = (tis == T.ENCEFALO) & (par > 0)
     if not enc.any():
         return hu
@@ -302,19 +197,6 @@ def modula_parenquima(hu, tis, par, gb, plano=0.7):
 
 
 def ajusta_gris_blanca(hu, par, objetivo):
-    """Lleva el contraste gris-blanca del volumen pintado hasta `objetivo` HU.
-
-    Tras el fine-tune el pintor pone la anatomia solo, pero se le va la mano: en el
-    lote de 6 salio entre +15.3 y +19.0 HU, y el parenquima se lee demasiado a rayas.
-    Los donantes reales de TopAneu estan en +12 a +16, y por debajo se ve mas
-    homogeneo sin dejar de ser creible. Como las etiquetas estan, el ajuste es
-    exacto: se mide lo que hay y se mueve cada clase la mitad de la diferencia, con
-    el borde suavizado para que no aparezca un escalon donde antes habia una
-    transicion.
-
-    `objetivo=0` lo deja plano (parenquima sin diferenciacion, poco realista);
-    None desactiva el ajuste.
-    """
     if objetivo is None:
         return hu
     g, b = par == T.GRIS, par == T.BLANCA
@@ -331,15 +213,9 @@ def ajusta_gris_blanca(hu, par, objetivo):
 
 
 def estilo_escaner(hu, sem, tis, nivel, ruido, corte):
-    """Nivel, grano y grosor de corte: el mismo paciente en dos escaneres distintos.
-
-    El nivel del parenquima varia entre donantes reales (gris 49-59 HU segun el
-    caso) y el grano tambien (sd 14-18 HU). Aqui se sortea por caso en vez de dejar
-    el sigma fijo de `--denoise`.
-    """
     out = hu + nivel * ((tis == T.ENCEFALO) | (tis == T.EXTRA))
     out = suaviza_parenquima(out, sem, sigma=ruido)
-    if corte > 0.05:                       # grosor de corte: solo emborrona en z
+    if corte > 0.05:
         protege = ndi.binary_dilation(
             (sem >= C.VESSEL0) & (sem <= C.VESSEL0 + C.N_VESSEL - 1), iterations=1)
         sm = ndi.gaussian_filter1d(out, corte, axis=2)
@@ -353,9 +229,6 @@ def load_gen(ckpt="gen_best.pt"):
     try:
         net.load_state_dict(ck["model"])
     except RuntimeError:
-        # checkpoint con menos canales de etiqueta (p.ej. los 45 de antes de `par`):
-        # se copian los aprendidos y los nuevos entran a cero -> se comporta
-        # exactamente como el checkpoint viejo hasta que haya fine-tune.
         r = M.warm_start(net, ck["model"], verbose=False)
         print(f"checkpoint de menos canales: {r['iguales']} tensores tal cual, "
               f"{r['ampliados']} ampliados con ceros", flush=True)
@@ -368,16 +241,10 @@ def load_gen(ckpt="gen_best.pt"):
 def generate(variant="CoW completo", artery=None, frac=None, seed=None,
              steps=50, do_deform=False, out=None, net=None, ckpt="gen_best.pt",
              guidance=1.3, denoise=0.5, chimeric=False, synthetic=False, pac=None):
-    """`pac`: botones de paciente (ver `paciente_aleatorio`). None = sortear del
-    seed, {} = desactivar (comportamiento v1, todos los casos con el mismo aspecto)."""
     rng = np.random.default_rng(seed)
 
     quimera = []
     if synthetic:
-        # Fase 2: PACIENTE entero sintetico. La cabeza (craneo/cerebro/LCR) y los
-        # vasos vienen del modelo estadistico (paciente_ssm), deformados con un unico
-        # campo -> ni la imagen, ni el arbol, ni la cabeza son de un paciente
-        # concreto. `cow_edit` impone variante/oclusion sobre los vasos deformados.
         import paciente_ssm as PS
         sem, tis, par = PS.muestrear(rng)
         ves = np.zeros(sem.shape, np.uint8)
@@ -390,8 +257,6 @@ def generate(variant="CoW completo", artery=None, frac=None, seed=None,
         case, sem, ves, tis, par, aff = pick_donor(variant, artery, rng)
 
     if chimeric:
-        # Fase 0: recombina ramas distales de otros donantes -> arbol de ningun
-        # paciente. Solo TopAneu (arbol GT de 36 clases; TopCoW no tiene M2/M3, A3...).
         pool_p = [p for p in sorted((ROOT / "sem" / "topaneu").glob("*.npz"))
                   if p.stem != case]
         rng.shuffle(pool_p)
@@ -403,10 +268,6 @@ def generate(variant="CoW completo", artery=None, frac=None, seed=None,
     if artery:
         if frac is None:
             frac = float(rng.uniform(0.35, 0.9))
-        # E.occlude devuelve tambien una mascara de trombo; NO se usa: la oclusion
-        # es la ausencia de contraste distal, sin coagulo hiperdenso. En arboles
-        # sinteticos alguna arteria puede quedar demasiado corta para ocluir: en ese
-        # caso se genera sin oclusion en vez de abortar.
         try:
             ves2, _, oinfo = E.occlude(ves2, artery, frac=frac, rng=rng, variante=variant)
         except ValueError as e:
@@ -415,12 +276,10 @@ def generate(variant="CoW completo", artery=None, frac=None, seed=None,
 
     sem2 = rebuild_sem(sem, ves2)
     if do_deform:
-        sem2, tis, par = deform(rng, sem2, tis, par)   # el mismo campo a los tres
-    tis, par = rellena_tejido(sem2, tis, par)          # el vaso apagado es parenquima
-    tis, par = T.recorta_cuello(sem2, tis, par)        # y el cuello NO es encefalo
+        sem2, tis, par = deform(rng, sem2, tis, par)
+    tis, par = rellena_tejido(sem2, tis, par)
+    tis, par = T.recorta_cuello(sem2, tis, par)
 
-    # el paciente: atrofia, leucoaraiosis y calcio son EDICIONES DEL MAPA, igual que
-    # la variante y la oclusion; el estilo del escaner va despues, sobre el HU.
     pac = paciente_aleatorio(rng) if pac is None else dict(pac)
     if pac:
         tis, par = atrofia_cortical(tis, par, pac["atrofia"])
@@ -428,16 +287,12 @@ def generate(variant="CoW completo", artery=None, frac=None, seed=None,
         par = sembrar_calcio(tis, par, rng, pac["calcio"])
 
     net = net or load_gen(ckpt)
-    sched = M.sampler()          # DDIM: con DDPM los vasos salen a +14 HU (ver model.sampler)
-    # `tis` y `par` van SIEMPRE: son los canales de tejido y de anatomia del modelo.
-    # Omitir `tis` colapsaba el parenquima y el LCR al mismo gris (bug historico).
+    sched = M.sampler()
     x = M.sample(net, sched, sem2, DEV, tis=tis, par=par, steps=steps, seed=seed,
                  guidance=guidance,
                  progress=lambda i, n: print(f"  paso {i}/{n}", flush=True))
     hu = C.to_hu(x)
     if pac:
-        # Mientras el checkpoint sea el de 45 canales, `par` no lo ve el pintor y la
-        # anatomia la pone esta modulacion. Tras el fine-tune sobra: --pac plano.
         hu = modula_parenquima(hu, tis, par, pac["gb"], plano=pac.get("plano", 0.7))
         hu = ajusta_gris_blanca(hu, par, pac.get("gb_obj"))
         hu = estilo_escaner(hu, sem2, tis, pac["nivel"], pac["ruido"], pac["corte"])
@@ -451,8 +306,6 @@ def generate(variant="CoW completo", artery=None, frac=None, seed=None,
     out.parent.mkdir(parents=True, exist_ok=True)
     C.save_nifti(out, hu.astype(np.float32), aff)
     C.save_nifti(str(out).replace(".nii.gz", "_sem.nii.gz"), sem2.astype(np.int16), aff)
-    # `tis` y `par` tambien: son con lo que se mide luego el caso (contraste
-    # gris-blanca, cuanto LCR ha puesto la atrofia) y con lo que se elige el corte
     C.save_nifti(str(out).replace(".nii.gz", "_tis.nii.gz"), tis.astype(np.int16), aff)
     C.save_nifti(str(out).replace(".nii.gz", "_par.nii.gz"), par.astype(np.int16), aff)
 
@@ -518,11 +371,9 @@ def main():
             print(f"  {x}")
         return
 
-    # el paciente se sortea AQUI y no dentro de `generate`, para que dos corridas con
-    # el mismo seed tengan el mismo paciente y solo cambie lo que se quiere comparar
     pac = {} if a.pac == "off" else paciente_aleatorio(np.random.default_rng(a.seed))
-    if a.pac == "plano":       # la anatomia la pinta el modelo; el HU no se modula.
-        pac["gb"] = 0.0        # el aplanado de manchas (`plano`) SI se mantiene
+    if a.pac == "plano":
+        pac["gb"] = 0.0
     if pac:
         pac["gb_obj"] = a.gb
     for k, v in (("atrofia", a.atrofia), ("leuco", a.leuco), ("calcio", a.calcio)):

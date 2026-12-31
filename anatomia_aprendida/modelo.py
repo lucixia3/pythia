@@ -1,27 +1,3 @@
-r"""Generador aprendido de cabeza y tejidos: VAE + difusion latente 3D, condicionado por la fuente.
-
-    python anatomia_aprendida/modelo.py vae   [--epocas 200]        # entrena el autoencoder
-    python anatomia_aprendida/modelo.py techo                      # reconstruccion de val (cota del LDM)
-    python anatomia_aprendida/modelo.py ldm   [--epocas 800]        # entrena el prior latente
-    python anatomia_aprendida/modelo.py muestra --n 8 --semilla 0   # muestras + perfil
-
-Datos: `datos/aprendida_128.npz` (prep.py): 6 clases (aire, extracraneal, hueso, LCR, gris, blanca)
-en la rejilla canonica a 1.2 mm, 128x128x96. Solo el split `train` entra en el entrenamiento.
-
-VAE: AutoencoderKL de MONAI, entrada one-hot en +-1, salida 6 logits con entropia cruzada (el
-objetivo es categorico), compresion 4x por eje -> latente 4x32x32x24. Mismo diseno que
-`pythia_modelos/10_anatomia/train_vae.py`, que ya funciono a 64^3.
-
-LDM: DiffusionModelUNet sobre el latente escalado por su desviacion tipica, v-prediction, mas 3
-canales de coordenadas (la posicion importa: el craneo esta arriba, la fosa posterior abajo) y una
-EMBEDDING DE CLASE con la fuente (0 = ISLES, 1 = CQ500). Por que: CQ500 aporta variabilidad de
-craneo y cabeza, pero su segmentador recupera menos LCR (0.05-0.07 del volumen frente a 0.10 en
-ISLES). Condicionando por la fuente y muestreando SIEMPRE con ISLES, el modelo aprende la forma de
-la cabeza de los dos y el parenquima con el estilo de ISLES.
-
-Muestreo DDIM con semilla: (semilla, n) -> los mismos mapas siempre.
-VRAM: tope de 38 GB (en Windows pasarse desborda a RAM y tumba el driver).
-"""
 from __future__ import annotations
 
 import argparse
@@ -51,7 +27,6 @@ FUENTE = {"isles": 0, "cq500": 1}
 MM = 1.2
 
 
-# ----------------------------------------------------------------- utilidades
 def vigila(etq=""):
     if DEV == "cuda" and torch.cuda.memory_reserved() / 2 ** 20 > VRAM_TOPE:
         raise RuntimeError(f"VRAM > {VRAM_TOPE} MiB {etq}: baja --bs")
@@ -70,10 +45,9 @@ def carga(split="train"):
 
 
 def perfil(y):
-    """Magnitudes de anatomia de un mapa a 1.2 mm (las mismas para real y generado)."""
     intra = y >= LCR
     lcr = y == LCR
-    prof = lcr & (ndi.distance_transform_edt(intra) > 12 * 0.6 / MM)   # 12 vox a 0.6 mm
+    prof = lcr & (ndi.distance_transform_edt(intra) > 12 * 0.6 / MM)
     _, nb = ndi.label(y == BLANCA)
     n = max(intra.sum(), 1)
     return {"f_lcr": float(lcr.sum() / n), "f_vent": float(prof.sum() / n),
@@ -133,10 +107,9 @@ def decodifica(vae, z, bs=2):
         with torch.autocast("cuda", dtype=torch.bfloat16, enabled=DEV == "cuda"):
             lg = vae.decode(z[k:k + bs].to(DEV)).float()
         out.append(lg.cpu())
-    return torch.cat(out)            # logits (B, 6, 128, 128, 96)
+    return torch.cat(out)
 
 
-# ----------------------------------------------------------------- VAE
 def entrena_vae(a):
     Y, _, _ = carga("train"); Yv, _, _ = carga("val")
     print(f"VAE: {len(Y)} train, {len(Yv)} val", flush=True)
@@ -176,7 +149,6 @@ def entrena_vae(a):
         print(json.dumps(h), flush=True)
 
 
-# ----------------------------------------------------------------- LDM
 def entrena_ldm(a):
     vae = carga_vae()
     Y, Fu, _ = carga("train")
@@ -224,7 +196,6 @@ def entrena_ldm(a):
 
 @torch.no_grad()
 def muestrea(net, vae, escala, n=1, semilla=0, pasos=100, fuente="isles", bs=4, logits=False):
-    """(semilla, n) -> n mapas 128x128x96 de 6 clases. Reproducible."""
     sch = DDIMScheduler(num_train_timesteps=1000, **BETAS, **CLIP)
     sch.set_timesteps(pasos)
     net.eval()
@@ -245,12 +216,10 @@ def muestrea(net, vae, escala, n=1, semilla=0, pasos=100, fuente="isles", bs=4, 
 
 
 _RED = {}
-# el checkpoint del prior que usa la fuente `aprendida`; se elige con muestras (ver ELEGIDO.md)
 CKPT_ELEGIDO = "ldm_elegido.pt"
 
 
 def genera_mapa(semilla, fuente="isles", ckpt=None):
-    """Interfaz para ensambla: semilla -> logits (6, 128, 128, 96) float32 de UNA cabeza."""
     if not _RED:
         est = torch.load(CKPT / (ckpt or CKPT_ELEGIDO), map_location=DEV, weights_only=False)
         net = red_ldm().to(DEV); net.load_state_dict(est["model"])

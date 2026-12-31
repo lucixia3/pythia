@@ -1,28 +1,3 @@
-r"""Genera un caso sintetico: CTA con oclusion + NCCT con el infarto, del mismo paciente.
-
-    python genera.py --out caso1
-    python genera.py --out caso2 --variante "Acom ausente" --arteria R-ICA-C6-C7 --fase 4
-    python genera.py --out caso3 --sano
-
-Es la configuracion del articulo: cabeza y tejidos de la anatomia aprendida (VAE + difusion
-latente, `anatomia_aprendida/`), arbol arterial parametrico (`synthetic_anatomy/arbol.py`), y
-variante, oclusion, territorio e infarto como ediciones de ese mapa (`cta_gen/cow_edit.py`,
-`cta_gen/territorios.py`, `ncct_gen/infarto.py`). Ningun mapa ni voxel sale de un paciente.
-`--anatomia sintetica` cambia la cabeza aprendida por la parametrica (`synthetic_anatomy/cabeza.py`).
-
-Sin `--seed` cada llamada sortea la suya; queda escrita en `info.json` y pasandola se repite el caso.
-
-## Salida
-    cta.nii.gz        la angio-TC
-    ncct.nii.gz       la TC sin contraste del mismo paciente
-    les.nii.gz        la mascara del infarto (valor = fase)
-    ves.nii.gz        el arbol ya ocluido
-    ves_int.nii.gz    el arbol intacto; restado del anterior da lo que se apago
-    S.npz             el mapa semantico completo
-    info.json         variante, oclusion, territorios, ml, fase
-
-Los volumenes llevan su affine y se leen en convencion radiologica.
-"""
 from __future__ import annotations
 
 import argparse
@@ -47,20 +22,13 @@ VARIANTES = ["CoW completo", "Pcom derecha ausente", "Pcom izquierda ausente",
 ARTERIAS = ["BA", "R-P1P2", "L-P1P2", "R-ICA-C6-C7", "L-ICA-C6-C7", "R-M1",
             "L-M1", "R-Pcom", "L-Pcom", "Acom", "R-A1A2", "L-A1A2", "R-A3",
             "L-A3", "R-M2", "R-M3", "L-M2", "L-M3",
-            "R-ICA-C1-C5", "L-ICA-C1-C5", "R-VA", "L-VA"]   # 22 sitios, como en el articulo
-# guidance del NCCT por fase (oculto, sutil, evidente, marcado): la recalibrada con la que se
-# generaron los 46 casos del articulo, que pone la mediana del contraste del infarto en el centro
-# de su clase.
+            "R-ICA-C1-C5", "L-ICA-C1-C5", "R-VA", "L-VA"]
 GUIDANCE = {1: 0.84, 2: 1.24, 3: 2.13, 4: 2.8}
 
 def ensambla(args, rng):
     import ensambla as EN
 
     if args.anatomia == "sintetica":
-        # Ni un mapa de donante: cabeza y arbol salen de (semilla + configs), que
-        # son medias, desviaciones y modos PCA EN AGREGADO sobre 209 sujetos.
-        # `EN.ensambla` hace por dentro lo mismo que esta funcion -- variante,
-        # oclusion, siembra de WMH/calcio y lesion -- en el orden del ADR 001 4.
         caso = EN.ensambla(seed=args.seed, variante=args.variante,
                            arteria=args.arteria, frac=args.frac,
                            fase=args.fase, sano=args.sano)
@@ -68,9 +36,6 @@ def ensambla(args, rng):
         return caso
 
     if args.anatomia == "aprendida":
-        # Cabeza y tejidos de un generador entrenado sobre mascaras reales (VAE + difusion
-        # latente, `anatomia_aprendida/`); arbol, variante, oclusion, WMH/calcio y lesion,
-        # exactamente como en `sintetica`. Tampoco hay ningun mapa de donante.
         import cabeza_aprendida as CA
         caso = EN.ensambla(seed=args.seed, variante=args.variante,
                            arteria=args.arteria, frac=args.frac,
@@ -119,16 +84,13 @@ def main():
         import ensambla as _EN
         _EN.PRIOR_LESION = a.prior_lesion
     if a.seed is None:
-        # del sistema operativo, no del reloj: dos casos lanzados en el mismo
-        # segundo -- un `for` de PowerShell -- saldrian identicos
         a.seed = int(np.random.SeedSequence().entropy % 1_000_000)
 
     from exporta_mascaras import exporta
     from progreso import Barra
     if not a.solo_mapa:
-        import pinta                      # carga torch: solo si se va a pintar
+        import pinta
 
-    # el peso de cada etapa va en segundos aproximados; la barra los normaliza
     etapas = [("mapa", f"ensamblando el mapa ({a.anatomia})", 45, 45)]
     if not a.solo_mapa:
         etapas.append(("modelos", "cargando los pintores", 20, 20))
@@ -146,7 +108,7 @@ def main():
     np.savez_compressed(dest / "S.npz",
                         **{k: v for k, v in caso.items()
                            if k != "info" and v is not None})
-    caso["info"]["guidance_cta"] = a.guidance_cta      # para distinguir repeticiones del mismo seed
+    caso["info"]["guidance_cta"] = a.guidance_cta
     caso["info"]["pasos"] = a.pasos
     (dest / "info.json").write_text(json.dumps(caso["info"], indent=1,
                                                default=str), encoding="utf-8")
@@ -173,12 +135,10 @@ def main():
     pinta.CTA["steps"] = pinta.NCCT["steps"] = a.pasos
     b.log(f"  pintando: {a.pasos} pasos, guidance NCCT {g}")
     b.etapa("modelos")
-    with b.pausada():                     # los cargadores imprimen por su cuenta
+    with b.pausada():
         redes = pinta.carga_redes()
 
     if True:
-        # `pinta_caso` hace los dos pintados de una; la barra cambia de etapa
-        # con el primer aviso del NCCT, que es cuando la CTA ya esta hecha
         paso = {"ncct": False}
 
         def cb_ncct(i, n):
