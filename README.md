@@ -203,9 +203,9 @@ Data and weights are found through two environment variables (`rutas.py`):
 | intensity, anatomy and vessel fidelity | `valida_fidelidad.py`, `valida_lote.py`, `valida_v28b.py`, `anatomia_lote.py`, `densidad_cruda.py`, `validacion_v28/contraste_vaso_unico.py` |
 | FID / KID (Inception, RadImageNet) | `fid_medico.py`, `fid_cerebro.py`, `fid_mismo_n.py`, `validacion_v28/revision_media/reconcilia/` |
 | NCCT guidance by phase | `valida_guidance.py`, `guidance_pareado.py`, `calibra_infarto.py` |
-| memorization (public data only) | `memorizacion_publica.py`, `memorizacion_mapas_lote.py`, `figura_memorizacion.py` |
+| memorization against all training data | `memorizacion_entrenamiento.py`, `figura_memorizacion_entrenamiento.py` (helpers in `figura_memorizacion.py`, `memorizacion_publica.py`, `memorizacion_mapas_lote.py`) |
 | downstream segmentation (nnU-Net) | `nnunet_util.py`, `nnunet_aprendida.py`, `nnunet_subconjuntos.py`, `nnunet_controles.py`, `recalibra_aisd.py`, `utilidad_estadistica.py`, `precision_f1.py`, `compara_controles.py`, `validacion_v28/utilidad_estadistica/`, `validacion_v28/aisd_calibracion_23.py` |
-| consistency of generated images | `segmenta_generados.py`, `analisis_fallos.py` |
+| consistency of generated images | `segmenta_generados.py`, `analisis_fallos.py`, `control_oclusion.py` (occlusion visibility and its false-occlusion control) |
 | baselines (SPADE GAN, intensity, MAISI) | `baseline_gan/`, `baseline_gan_cta/`, `baseline_intensidad.py`, `maisi_baseline.py`, `maisi_propias.py` |
 | variant × occlusion combinations | `validacion_v28/combinaciones.py` |
 | territory model against registry infarcts | `ablacion_grafo.py`, `ablacion_grafo_v2.py`, `ablacion_grafo_lsa.py`, `ablacion_grafo_a1.py` (the registry data are not distributed) |
