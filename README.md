@@ -205,7 +205,7 @@ Data and weights are found through two environment variables (`rutas.py`):
 | NCCT guidance by phase | `valida_guidance.py`, `guidance_pareado.py`, `calibra_infarto.py` |
 | memorization against all training data | `memorizacion_entrenamiento.py`, `figura_memorizacion_entrenamiento.py` (helpers in `figura_memorizacion.py`, `memorizacion_publica.py`, `memorizacion_mapas_lote.py`) |
 | downstream segmentation (nnU-Net) | `nnunet_util.py`, `nnunet_aprendida.py`, `nnunet_subconjuntos.py`, `nnunet_controles.py`, `recalibra_aisd.py`, `utilidad_estadistica.py`, `precision_f1.py`, `compara_controles.py`, `validacion_v28/utilidad_estadistica/`, `validacion_v28/aisd_calibracion_23.py` |
-| consistency of generated images | `segmenta_generados.py`, `analisis_fallos.py`, `control_oclusion.py` (occlusion visibility and its false-occlusion control) |
+| consistency of generated images | `segmenta_generados.py`, `analisis_fallos.py`, `control_oclusion.py`, `control_oclusion_distal.py` (occlusion visibility as absent distal filling, with the false-absence control on patent segments) |
 | baselines (SPADE GAN, intensity, MAISI) | `baseline_gan/`, `baseline_gan_cta/`, `baseline_intensidad.py`, `maisi_baseline.py`, `maisi_propias.py` |
 | variant × occlusion combinations | `validacion_v28/combinaciones.py` |
 | territory model against registry infarcts | `ablacion_grafo.py`, `ablacion_grafo_v2.py`, `ablacion_grafo_lsa.py`, `ablacion_grafo_a1.py` (the registry data are not distributed) |
